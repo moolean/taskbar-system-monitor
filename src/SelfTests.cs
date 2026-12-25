@@ -56,6 +56,8 @@ namespace TaskbarSystemMonitor
                 {
                     string previewPath = args.First(x => x.StartsWith("--write-preview=", StringComparison.OrdinalIgnoreCase)).Substring(16);
                     InfoTests.Preview(previewPath);
+                    InfoTests.PanelPreview(Path.ChangeExtension(previewPath, "panel.png"));
+                    InfoTests.DetailPreview(Path.ChangeExtension(previewPath, "metrics.png"));
                 }
                 using (var settingsForm = new SettingsForm(new Settings()))
                 using (var bitmap = new Bitmap(settingsForm.Width, settingsForm.Height))
@@ -65,7 +67,23 @@ namespace TaskbarSystemMonitor
                 }
                 var form = new DetailsForm(); var history = new History(); history.Add(second); form.SetData(second, history); using (var bitmap = new Bitmap(form.ClientSize.Width, form.ClientSize.Height)) form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size)); form.Dispose();
                 for (int i = 0; i < 140; i++) history.Add(second);
-                if (history.Cpu.Count != 120 || history.Memory.Count != 120) return 15;
+                if (history.Cpu.Count != 120 || history.Memory.Count != 120 || history.Download.Count != 120 || history.Upload.Count != 120) return 15;
+                history.Add(new Snapshot { NetworkId = "a", RxKbps = 10, TxKbps = 42 });
+                history.Add(null);
+                history.Add(new Snapshot { NetworkId = "a", RxKbps = 30, TxKbps = 4 });
+                if (history.Download.Average() != 20 || history.Upload.Max() != 42 || history.Upload[1].HasValue) return 16;
+                history.Add(new Snapshot { NetworkId = "b" });
+                if (history.Download.Count != 1 || history.Upload.Count != 1 || history.Upload.Max().HasValue || history.Cpu.Count != 120) return 17;
+                if (ResourcePanel.ViewFor("MemoryUsed") != ResourceView.Memory) return 18;
+                using (var bitmap = new Bitmap(ResourcePanel.Size.Width, ResourcePanel.Size.Height))
+                using (var g = Graphics.FromImage(bitmap))
+                foreach (var light in new[] { true, false })
+                foreach (ResourceView view in Enum.GetValues(typeof(ResourceView)))
+                {
+                    var ink = new ResourcePanel.Ink(Palette.Create(light));
+                    ResourcePanel.Draw(g, ink, null, null, true, view);
+                    ResourcePanel.Draw(g, ink, new Snapshot(), history, true, view);
+                }
                 return 0;
             }
             catch (Exception error)

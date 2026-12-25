@@ -4,6 +4,8 @@
 
 Windows 登录触发器 → 任务计划程序 → 已安装的监控器 EXE → WinForms 消息循环。
 
+桌面快捷方式 → 已安装的 EXE（`--restore`）。手动启动不经过计划任务；已运行时通过当前会话的事件通知 UI 线程恢复原窗口，不重复创建 AppBar。若另一实例正在关闭、事件已经销毁，新实例会短暂等待互斥量。
+
 安装 / 启动脚本完成后即可退出。任务动作直接指向 EXE，不通过 Codex、终端、循环脚本或网络服务。任务使用 InteractiveToken 和 LeastPrivilege，只有该用户已登录的桌面会话才显示横条，不接收或保存密码。单实例既有 Windows 任务的 IgnoreNew，也有程序内命名互斥量。
 
 ## 单一职责
@@ -21,7 +23,13 @@ Windows 登录触发器 → 任务计划程序 → 已安装的监控器 EXE →
 | `src/AppPaths.cs` | 稳定的用户数据路径，旧配置只复制一次，不覆盖现有新配置 |
 | `src/LogitechBattery.cs` | 仅连接本机 G HUB；限定设备列表 / 电量 GET，过滤鼠标和连接状态；5 秒截止、分片合并、响应关联、大小限制与错误状态 |
 | `src/MonitorContext.cs` | UI 生命周期、采样协调、保存；Shell / 工作项的 UI 行为分别在对应窗口中 |
-| `src/BarRenderer.cs` | 单元格布局与绘制；稳定的数值预留宽度与实际文字组分离，统一标签间距并平衡左右留白；工作命中区域复用既有布局 |
+| `src/BarLayout.cs` | 按采样、尺寸、DPI 和设置更新测量结果；绘制、命中、拖拽使用同一帧坐标 |
+| `src/BarRenderer.cs` / `src/ResourcePanel.cs` / `src/ResourceDetail.cs` | 横条、资源概览及四种单指标视图；点击事件携带视图类型与屏幕坐标，预览与实际面板共用绘图逻辑，缺失样本断线 |
+| `src/DetailsForm.cs` | 资源浮层的点击定位、圆角、原生键盘按钮、淡入与失焦收起；隐藏时不刷新绘图 |
+| `src/WorkWorkspace.cs` / `src/WorkCompact.cs` | 设置页与笔记共用编辑、排序、撤销逻辑；单栏布局、列表摘要、搜索返回和新建入口仅用于浮层 |
+| `src/WorkForm.cs` / `src/WorkLook.cs` | 笔记窗口生命周期、焦点、动画、自动保存和横条高亮；明暗主题下的图标与原生按钮 |
+| `src/InfoHub.cs` | 各来源独立调度且同一来源不重入，仅传递连接所需的标识符，过期结果不回写 |
+| `src/CodexQuota.cs` / `src/QuotaProtocol.cs` | 分离 CLI 子进程生命周期与顺序请求；共享读取时限，不再依赖持有可释放事件的输出回调 |
 | `scripts/Test-CodexConnection.ps1` | 复用应用的只读额度诊断，不维护另一套与桌面进程绑定的代理协议 |
 
 ## 数据与更新约束

@@ -111,7 +111,7 @@ function Start-MonitorIndependent {
         throw 'The independent launcher is missing or targets another location. Run install.ps1.'
     }
     $running = @(Get-MonitorProcess -ExecutablePaths @($paths.Installed))
-    if (-not $Restart -and $state.State -eq 4 -and $running.Count -eq 1) {
+    if (-not $Restart -and $running.Count -eq 1) {
         Assert-MonitorReady -Controller $Controller -Monitor $running[0]
         return $running[0]
     }

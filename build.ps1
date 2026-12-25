@@ -39,7 +39,8 @@ $arguments = @(
     '/warn:4',
     '/codepage:65001',
     "/out:$stagedOutput",
-    "/win32manifest:$manifestFile",
+    "/win32manifest:$manifestFile"
+    "/win32icon:$projectRoot\assets\monitor.ico",
     '/reference:System.dll',
     '/reference:System.Core.dll',
     '/reference:System.Drawing.dll',

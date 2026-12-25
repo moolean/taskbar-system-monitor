@@ -33,6 +33,7 @@ namespace TaskbarSystemMonitor
                 snapshot.TxKbps = Rate(previousTx, stats.BytesSent, now - previousTime);
             }
             previousRx = stats.BytesReceived; previousTx = stats.BytesSent; previousTime = now; previousId = chosen.Id;
+            snapshot.NetworkId = chosen.Id;
             snapshot.NetworkName = chosen.Name;
             snapshot.LocalIp = string.Join(" / ", chosen.GetIPProperties().UnicastAddresses.Where(x => x.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork).Select(x => x.Address.ToString()).ToArray());
         }

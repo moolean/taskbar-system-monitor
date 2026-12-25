@@ -6,8 +6,8 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Taskbar System Monitor")]
 [assembly: System.Reflection.AssemblyCompany("moolean")]
 [assembly: System.Reflection.AssemblyProduct("Taskbar System Monitor")]
-[assembly: System.Reflection.AssemblyVersion("3.9.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("3.9.1.0")]
+[assembly: System.Reflection.AssemblyVersion("3.13.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("3.13.0.0")]
 
 namespace TaskbarSystemMonitor
 {
@@ -21,6 +21,11 @@ namespace TaskbarSystemMonitor
         internal static string RequestedAction(string[] args)
         { string action = Array.Find(args, x => x.StartsWith("--module=", StringComparison.Ordinal)); return action != null && Array.IndexOf(Actions, action.Substring(9)) >= 0 ? action.Substring(9) : null; }
 
+        internal static bool RestoreRequested(string[] args)
+        {
+            return args.Length == 0 || Array.IndexOf(args, "--restore") >= 0;
+        }
+
         [STAThread]
         private static int Main(string[] args)
         {
@@ -30,7 +35,7 @@ namespace TaskbarSystemMonitor
                 string report = Array.Find(args, x => x.StartsWith("--startup-report=", StringComparison.Ordinal));
                 return Startup.Control(startupAction.Substring(18), report == null ? null : report.Substring(17));
             }
-            if (Array.IndexOf(args, "--exit") >= 0) return Signal(ExitEvent);
+            if (Array.IndexOf(args, "--exit") >= 0) { TrySignal(ExitEvent); return 0; }
             string requestedPid = Array.Find(args, x => x.StartsWith("--wait-for-bar=", StringComparison.Ordinal));
             if (requestedPid != null)
             {
@@ -69,6 +74,12 @@ namespace TaskbarSystemMonitor
             }
             string desktopReport = Array.Find(args, x => x.StartsWith("--appbar-test=", StringComparison.OrdinalIgnoreCase));
             string workReport = Array.Find(args, x => x.StartsWith("--work-test=", StringComparison.OrdinalIgnoreCase));
+            string notePreview = Array.Find(args, x => x.StartsWith("--work-preview=", StringComparison.Ordinal));
+            if (notePreview != null)
+            {
+                try { WorkTests.Preview(notePreview.Substring(15)); return 0; }
+                catch (Exception error) { File.WriteAllText(notePreview.Substring(15) + ".txt", error.ToString()); return 25; }
+            }
             string barSample = Array.Find(args, x => x.StartsWith("--bar-sample=", StringComparison.OrdinalIgnoreCase));
             if (barSample != null) return WorkTests.BarSample(barSample.Substring(13), Array.IndexOf(args, "--dark") >= 0);
             if (workReport != null)
@@ -110,11 +121,29 @@ namespace TaskbarSystemMonitor
                 catch (Exception error) { File.WriteAllText(settingsReport.Substring(16), error.ToString()); return 24; }
             }
 
-            bool created;
-            using (var mutex = new Mutex(true, MutexName, out created))
+            using (var mutex = new Mutex(false, MutexName))
             {
-                if (!created) { if (desktopReport != null) return 21; string action = RequestedAction(args); Signal(action == null ? ShowEvent : ActionEvent + action); return 0; }
+                if (!Acquire(mutex, 0))
+                {
+                    if (desktopReport != null) return 21;
+                    if (Array.IndexOf(args, "--startup") >= 0) return 0;
+                    string action = RequestedAction(args);
+                    string endpoint = action != null ? ActionEvent + action : RestoreRequested(args) ? ActionEvent + "Restore" : ShowEvent;
+                    // A double click can race both cold startup (no IPC yet)
+                    // and shutdown (IPC gone but mutex not yet released).
+                    for (int i = 0; ; i++)
+                    {
+                        if (TrySignal(endpoint)) return 0;
+                        if (Acquire(mutex, 100)) break;
+                        if (i == 29) return 21;
+                    }
+                }
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+                AppDomain.CurrentDomain.UnhandledException += delegate(object sender, UnhandledExceptionEventArgs e)
+                {
+                    var fault = e.ExceptionObject as Exception;
+                    if (fault != null) Log.Info("Unhandled " + fault.GetType().FullName + ": " + fault.StackTrace);
+                };
                 try
                 {
                     if (desktopReport != null) return DesktopTests.Run(desktopReport.Substring(14));
@@ -124,6 +153,8 @@ namespace TaskbarSystemMonitor
                 catch (Exception error)
                 {
                     Log.Error(error);
+                    if (RestoreRequested(args))
+                        MessageBox.Show("无法启动任务栏监控。请查看 " + Path.Combine(AppPaths.DirectoryPath, "error.log"), "任务栏监控", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return 1;
                 }
                 finally { mutex.ReleaseMutex(); }
@@ -136,10 +167,16 @@ namespace TaskbarSystemMonitor
             return 0;
         }
 
-        private static int Signal(string name)
+        private static bool Acquire(Mutex mutex, int timeout)
         {
-            try { using (var signal = EventWaitHandle.OpenExisting(name)) signal.Set(); return 0; }
-            catch (WaitHandleCannotBeOpenedException) { return 0; }
+            try { return mutex.WaitOne(timeout); }
+            catch (AbandonedMutexException) { return true; }
+        }
+
+        private static bool TrySignal(string name)
+        {
+            try { using (var signal = EventWaitHandle.OpenExisting(name)) return signal.Set(); }
+            catch (WaitHandleCannotBeOpenedException) { return false; }
         }
     }
 

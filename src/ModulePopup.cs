@@ -29,10 +29,8 @@ namespace TaskbarSystemMonitor
             module = id; settings = configuration; snapshot = data;
             Text = id == "Codex" ? "Codex 剩余额度" : "网络与位置";
             SettingsUi.Theme(this, SettingsColors.From(settings));
-            Render(); Show(); Render();
-            var area = Screen.FromPoint(Cursor.Position).WorkingArea;
-            Location = new Point(Math.Max(area.Left, Math.Min(Cursor.Position.X - Width / 2, area.Right - Width)), Math.Max(area.Top, area.Bottom - Height - 8));
-            Activate();
+            Render();
+            ShowAt(Cursor.Position);
         }
         internal void UpdateData(Settings configuration, Snapshot data) { settings = configuration; snapshot = data; if (Visible) Render(); }
         private void Render()

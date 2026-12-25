@@ -25,43 +25,42 @@ namespace TaskbarSystemMonitor
         }
         internal void Pulse(Settings settings)
         {
-            if (settings.Items.Contains("MouseBattery")) Schedule("mouse", LogitechBattery.RefreshSeconds, settings, delegate(Settings config)
-            {
-                Reading result = LogitechBattery.Read(config.MouseName).Reading;
-                return delegate { data.MouseBattery = result; };
-            });
-            if (settings.Items.Contains("Codex")) Schedule("codex", 300, settings, delegate(Settings config)
-            {
-                Reading result;
-                try { result = CodexQuota.Read(config.CodexPath); }
-                catch (Exception error) { result = new Reading("Unavailable", SafeError(error)); }
-                return delegate { data.Codex = result; };
-            });
-            if (settings.GeoEnabled) Schedule("geo", CityRefreshSeconds, settings, delegate(Settings config)
-            {
-                Reading result;
-                try { result = ReadLocation(); }
-                catch (Exception error) { result = new Reading("Unavailable", "暂时无法查询出口城市。\r\n" + SafeError(error)); }
-                return delegate { data.Location = result; };
-            });
+            // Only immutable connection identifiers cross the UI boundary.
+            // A worker never needs the settings object or the user's notes.
+            string mouse = settings.MouseName, codex = settings.CodexPath;
+            if (settings.Items.Contains("MouseBattery"))
+                Schedule("mouse", LogitechBattery.RefreshSeconds, () => LogitechBattery.Read(mouse).Reading, value => data.MouseBattery = value);
+            if (settings.Items.Contains("Codex"))
+                Schedule("codex", 300, () => CodexQuota.Read(codex), value => data.Codex = value);
+            if (settings.GeoEnabled)
+                Schedule("geo", CityRefreshSeconds, ReadLocation, value => data.Location = value);
         }
-        private void Schedule(string key, int seconds, Settings config, Func<Settings, Action> fetch)
+
+        private void Schedule(string key, int seconds, Func<Reading> read, Action<Reading> publish)
         {
             int revision;
             lock (gate)
             {
                 DateTime due;
-                if (stopped || busy.Contains(key) || (next.TryGetValue(key, out due) && due > DateTime.UtcNow)) return;
-                busy.Add(key); next[key] = DateTime.UtcNow.AddSeconds(seconds); revision = generation;
-                config = config.Copy(); // Copy only for a due worker, not on every 250 ms UI tick.
+                var now = DateTime.UtcNow;
+                if (stopped || busy.Contains(key) || (next.TryGetValue(key, out due) && due > now)) return;
+                busy.Add(key);
+                next[key] = now.AddSeconds(seconds);
+                revision = generation;
             }
             ThreadPool.QueueUserWorkItem(delegate
             {
-                try { Action publish = fetch(config); lock (gate) { if (!stopped && revision == generation) publish(); } }
-                catch { /* Never leak credentials or endpoint responses into logs. */ }
-                finally { lock (gate) busy.Remove(key); }
+                Reading result;
+                try { result = read(); }
+                catch (Exception error) { result = new Reading("Unavailable", SafeError(error)); }
+                lock (gate)
+                {
+                    busy.Remove(key);
+                    if (!stopped && revision == generation) publish(result);
+                }
             });
         }
+
         internal const int CityRefreshSeconds = 60;
         internal static Reading FreshLocation(Reading reading, DateTime now)
         {

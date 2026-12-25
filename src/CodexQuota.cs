@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Threading;
 using System.Web.Script.Serialization;
 
 namespace TaskbarSystemMonitor
@@ -41,46 +40,34 @@ namespace TaskbarSystemMonitor
         }
         private static Dictionary<string, object> Request(string executable)
         {
-            using (var done = new ManualResetEvent(false))
             using (var process = new Process())
             {
-                process.StartInfo = new ProcessStartInfo(executable, "app-server --stdio") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
-                Dictionary<string, object> result = null;
-                string failure = null;
-                process.OutputDataReceived += delegate(object sender, DataReceivedEventArgs e)
+                process.StartInfo = new ProcessStartInfo(executable, "app-server --stdio")
                 {
-                    if (e.Data == null) { done.Set(); return; }
-                    try
-                    {
-                        var message = JsonData.Parse(e.Data);
-                        string id = JsonData.Text(message, "id");
-                        if (id != "1" && id != "2") return;
-                        if (JsonData.Object(message, "error") != null) { failure = "无法读取 Codex 额度，请确认 CLI 已登录同一 ChatGPT 账户。"; done.Set(); return; }
-                        if (id == "1")
-                        {
-                            process.StandardInput.WriteLine("{\"method\":\"initialized\"}");
-                            process.StandardInput.WriteLine("{\"id\":2,\"method\":\"account/rateLimits/read\"}");
-                            process.StandardInput.Flush();
-                        }
-                        else { result = JsonData.Object(message, "result"); done.Set(); }
-                    }
-                    catch { failure = "Codex 返回了无法解析的数据。"; done.Set(); }
+                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+                    RedirectStandardOutput = true, RedirectStandardError = true
                 };
-                process.ErrorDataReceived += delegate { /* Drain without logging account data. */ };
+                process.Start();
+                // End the helper before disposing a reader that may still be
+                // waiting for pipe EOF after a timeout.
+                using (var output = process.StandardOutput)
                 try
                 {
-                    process.Start(); process.BeginOutputReadLine(); process.BeginErrorReadLine();
-                    process.StandardInput.WriteLine("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"taskbar_monitor\",\"title\":\"Taskbar Monitor\",\"version\":\"3.0.0\"}}}");
-                    process.StandardInput.Flush();
-                    if (!done.WaitOne(18000)) throw new TimeoutException("Codex 额度读取超时，稍后重试。");
+                    // Drain stderr without storing account data. Only this worker
+                    // owns the request, response, streams and child lifetime.
+                    process.BeginErrorReadLine();
+                    using (var input = process.StandardInput)
+                        return QuotaProtocol.Exchange(output, input, 18000);
                 }
                 finally
                 {
-                    try { process.StandardInput.Close(); if (!process.WaitForExit(1500)) { process.Kill(); process.WaitForExit(1500); } } catch { }
-                    try { process.CancelOutputRead(); process.CancelErrorRead(); } catch { }
+                    // Only terminate this private helper, never the desktop app.
+                    if (!process.WaitForExit(1500))
+                    {
+                        try { process.Kill(); } catch (InvalidOperationException) { /* exited concurrently */ }
+                        process.WaitForExit(1500);
+                    }
                 }
-                if (result == null) throw new InvalidOperationException(failure ?? "Codex 服务未返回额度；请检查登录与网络连接。");
-                return result;
             }
         }
         internal static Reading Parse(Dictionary<string, object> data)

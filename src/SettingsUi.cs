@@ -10,10 +10,18 @@ namespace TaskbarSystemMonitor
         internal Color Background, Sidebar, Card, Text, Muted, Border, Selected, Action, ActionText;
         internal static SettingsColors From(Settings settings)
         {
-            bool light = Palette.Current(settings).Background.GetBrightness() > .5f;
+            var palette = Palette.Current(settings);
+            bool light = palette.Background.GetBrightness() > .5f;
             if (SystemInformation.HighContrast) return new SettingsColors { Background = SystemColors.Window, Sidebar = SystemColors.Window, Card = SystemColors.Window, Text = SystemColors.WindowText, Muted = SystemColors.WindowText, Border = SystemColors.WindowText, Selected = SystemColors.Highlight, Action = SystemColors.Highlight, ActionText = SystemColors.HighlightText };
-            return light ? new SettingsColors { Background = Color.FromArgb(250,249,247), Sidebar = Color.FromArgb(242,241,238), Card = Color.White, Text = Color.FromArgb(36,36,34), Muted = Color.FromArgb(111,111,106), Border = Color.FromArgb(226,225,221), Selected = Color.FromArgb(229,228,223), Action = Color.FromArgb(40,40,37), ActionText = Color.White }
-                : new SettingsColors { Background = Color.FromArgb(28,28,28), Sidebar = Color.FromArgb(24,24,24), Card = Color.FromArgb(35,35,35), Text = Color.FromArgb(237,237,234), Muted = Color.FromArgb(158,158,153), Border = Color.FromArgb(59,59,56), Selected = Color.FromArgb(48,48,45), Action = Color.FromArgb(232,232,227), ActionText = Color.FromArgb(28,28,28) };
+            return new SettingsColors
+            {
+                Background = palette.Background, Text = palette.Text, Muted = palette.Muted,
+                Border = palette.Border, Card = light ? Color.White : Color.FromArgb(36, 41, 51),
+                Sidebar = Palette.Blend(palette.Background, palette.Text, light ? .032 : .022),
+                Selected = Palette.Blend(palette.Background, palette.Cpu, light ? .13 : .21),
+                Action = light ? Color.FromArgb(32, 48, 66) : Color.FromArgb(222, 233, 248),
+                ActionText = light ? Color.White : Color.FromArgb(22, 30, 42)
+            };
         }
     }
     internal static class SettingsUi
@@ -27,7 +35,7 @@ namespace TaskbarSystemMonitor
         }
         internal static Label Label(Control parent, string text, int x, int y, int width, int height, float size = 9.5f, bool muted = false)
         {
-            var label = new Label { Text = text, Location = new Point(x,y), Size = new Size(width,height), Font = new Font("Segoe UI", size), Tag = muted ? "muted" : "text", AutoEllipsis = true };
+            var label = new Label { Text = text, Location = new Point(x,y), Size = new Size(width,height), Font = new Font(size >= 11f ? "Segoe UI Semibold" : "Segoe UI", size), Tag = muted ? "muted" : "text", AutoEllipsis = true };
             parent.Controls.Add(label); return label;
         }
         internal static UiButton Button(Control parent, string text, int x, int y, int width = 104, bool primary = false)
@@ -68,11 +76,12 @@ namespace TaskbarSystemMonitor
             using (var pen = new Pen(Colors.Border)) using (var path = SettingsUi.Round(new Rectangle(0,0,Width-1,Height-1), 10)) e.Graphics.DrawPath(pen,path);
         }
     }
-    internal sealed class UiButton : Button
+    internal class UiButton : Button
     {
         internal SettingsColors Colors;
-        internal bool Primary, Navigation, Selected, Quiet, Danger;
+        internal bool Primary, Navigation, Selected, Danger;
         private bool hover;
+        protected bool Hovered { get { return hover; } }
         internal UiButton() { FlatStyle = FlatStyle.Flat; FlatAppearance.BorderSize = 0; Cursor = Cursors.Hand; DoubleBuffered = true; UseVisualStyleBackColor = false; }
         protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
@@ -80,9 +89,9 @@ namespace TaskbarSystemMonitor
         {
             if (Colors == null) { base.OnPaint(e); return; }
             e.Graphics.Clear(BackColor); e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            Color background = Primary ? Colors.Action : Selected || hover ? Colors.Selected : Navigation || Quiet ? BackColor : Colors.Card;
+            Color background = Primary ? Colors.Action : Selected || hover ? Colors.Selected : Navigation ? BackColor : Colors.Card;
             using (var brush = new SolidBrush(background)) using (var path = SettingsUi.Round(new Rectangle(1,1,Width-3,Height-3),8))
-            { e.Graphics.FillPath(brush,path); if (!Primary && !Navigation && !Quiet) using (var pen = new Pen(Colors.Border)) e.Graphics.DrawPath(pen,path); }
+            { e.Graphics.FillPath(brush,path); if (!Primary && !Navigation) using (var pen = new Pen(Colors.Border)) e.Graphics.DrawPath(pen,path); }
             Color textColor = !Enabled ? Colors.Muted : Primary ? Colors.ActionText : Danger && !SystemInformation.HighContrast ? (Colors.Background.GetBrightness() > .5f ? Color.FromArgb(168, 68, 62) : Color.FromArgb(227, 143, 135)) : Colors.Text;
             TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(Navigation ? 14 : 4,0,Width-(Navigation ? 20 : 8),Height), textColor, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | (Navigation ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter));
             if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle,-5,-5));

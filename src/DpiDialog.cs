@@ -9,7 +9,31 @@ namespace TaskbarSystemMonitor
     internal class DpiDialog : Form
     {
         private bool scaled;
-        protected DpiDialog() { AutoScaleMode = AutoScaleMode.None; Font = new Font("Microsoft YaHei UI", 9f); }
+        protected Point? OpeningPoint { get; private set; }
+        protected DpiDialog()
+        {
+            AutoScaleMode = AutoScaleMode.None;
+            StartPosition = FormStartPosition.Manual;
+            Font = new Font("Microsoft YaHei UI", 9f);
+        }
+
+        internal void PositionAt(Point click)
+        {
+            // Pick the right monitor before the handle is created. The final
+            // placement uses the scaled outer size, including the title bar.
+            OpeningPoint = click;
+            var area = Screen.FromPoint(click).WorkingArea;
+            Bounds = PanelMotion.NearClick(click, Size, area, IsHandleCreated ? Native.Dpi(Handle) : 96);
+        }
+
+        internal void ShowAt(Point click)
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            PositionAt(click);
+            if (!Visible) Show();
+            Activate();
+        }
+
         protected override void OnLoad(EventArgs e)
         {
             if (!scaled)
@@ -23,6 +47,7 @@ namespace TaskbarSystemMonitor
                 }
             }
             base.OnLoad(e);
+            PositionAt(OpeningPoint ?? Cursor.Position);
         }
     }
 }

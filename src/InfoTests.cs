@@ -11,6 +11,7 @@ namespace TaskbarSystemMonitor
         internal static void Run()
         {
             StartupTests.Run();
+            QuotaProtocolTests.Run();
             Require(!new Settings().Items.Contains("Clock") && Settings.MetricIds.Contains("Clock"), "Clock is opt-in, not added by default");
             MouseBatteryTests.Run();
             Require(AppDomain.CurrentDomain.SetupInformation.TargetFrameworkName == ".NETFramework,Version=v4.8", "Published runtime must target .NET Framework 4.8");
@@ -139,9 +140,67 @@ namespace TaskbarSystemMonitor
             return new Snapshot { Cpu = 12, Memory = 42, UsedBytes = 14431090114, TotalBytes = 34359738368, RxKbps = 2355, TxKbps = 86, Time = new DateTime(2026, 9, 16, 14, 30, 0),
                 LocalIp = "192.0.2.8", Briefing = new BriefingData { Codex = new Reading("Week 90% left", "示例", true), Location = new Reading("Singapore", "示例城市", true), MouseBattery = new Reading("73%+", "示例鼠标，非真实电量", true), WorkSummary = "项目交付 · 数据复核", WorkKeywords = new System.Collections.Generic.List<string> { "项目交付", "数据复核" } } };
         }
+        internal static Snapshot PanelSample(out History history)
+        {
+            var sample = Demo();
+            sample.NetworkName = "Wi-Fi";
+            sample.Battery = "AC 83%";
+            history = new History();
+            for (int i = 0; i < History.Capacity; i++)
+            {
+                sample.Cpu = 21 + 9 * Math.Sin(i / 5.0) + 4 * Math.Sin(i * .64) + (i % 23 < 4 ? 22 : 0);
+                sample.Memory = 42.5 + 2 * Math.Sin(i / 8.0) + (i < 53 ? -8 : 0);
+                sample.UsedBytes = (ulong)(sample.TotalBytes * sample.Memory / 100.0);
+                sample.RxKbps = 1760 + 570 * Math.Sin(i * .24) + 155 * Math.Sin(i) + (i % 37 < 8 ? 1300 : 0);
+                sample.TxKbps = 135 + 49 * Math.Cos(i * .5) + (i % 22 < 5 ? 208 : 0);
+                history.Add(sample);
+            }
+            return sample;
+        }
+        internal static void PanelPreview(string path)
+        {
+            History history;
+            var sample = PanelSample(out history);
+            var size = ResourcePanel.Size;
+            using (var bitmap = new Bitmap((size.Width * 2 + 56) * 3 / 2, (size.Height + 36) * 3 / 2))
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.Clear(Color.FromArgb(201, 209, 224));
+                g.ScaleTransform(1.5f, 1.5f);
+                g.TranslateTransform(18, 18);
+                foreach (string theme in new[] { "Light", "Dark" })
+                {
+                    var settings = new Settings { Theme = theme, Accent = "Ocean" };
+                    ResourcePanel.Draw(g, new ResourcePanel.Ink(Palette.Current(settings)), sample, history, true);
+                    g.TranslateTransform(size.Width + 20, 0);
+                }
+                bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
+        internal static void DetailPreview(string path)
+        {
+            History history;
+            var sample = PanelSample(out history);
+            var size = ResourcePanel.Size;
+            using (var bitmap = new Bitmap((size.Width * 2 + 56) * 3 / 2, (size.Height * 2 + 56) * 3 / 2))
+            using (var g = Graphics.FromImage(bitmap))
+            {
+                g.Clear(Color.FromArgb(201, 209, 224));
+                var views = new[] { ResourceView.Cpu, ResourceView.Memory, ResourceView.Download, ResourceView.Upload };
+                for (int i = 0; i < views.Length; i++)
+                {
+                    var settings = new Settings { Theme = i % 2 == 0 ? "Light" : "Dark", Accent = "Ocean" };
+                    g.ResetTransform();
+                    g.ScaleTransform(1.5f, 1.5f);
+                    g.TranslateTransform(18 + (i % 2) * (size.Width + 20), 18 + (i / 2) * (size.Height + 20));
+                    ResourcePanel.Draw(g, new ResourcePanel.Ink(Palette.Current(settings)), sample, history, true, views[i]);
+                }
+                bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+            }
+        }
         internal static void Preview(string path)
         {
-            using (var bitmap = new Bitmap(2048, 64)) using (var graphics = Graphics.FromImage(bitmap))
+            using (var bitmap = new Bitmap(1830, 69)) using (var graphics = Graphics.FromImage(bitmap))
             {
                 graphics.Clear(Color.White);
                 foreach (bool light in new[] { true, false })
@@ -152,7 +211,7 @@ namespace TaskbarSystemMonitor
                     sample.Cpu = 24; sample.Memory = 45; sample.RxKbps = 17; sample.TxKbps = 4;
                     sample.Briefing.MouseBattery = new Reading("8%+", "示例鼠标，非真实电量", true);
                     sample.Briefing.WorkKeywords.AddRange(new[] { "发布计划", "客户同步", "方案评审", "版本回归", "阅读清单", "性能优化", "文档整理", "下周安排" });
-                    BarRenderer.Draw(graphics, new Rectangle(0, light ? 0 : 36, 2048, 28), settings, sample, Palette.Current(settings), 96);
+                    BarRenderer.Draw(graphics, new Rectangle(0, light ? 0 : 39, 1830, 30), settings, sample, Palette.Current(settings), 120, openNote: 2);
                 }
                 bitmap.Save(path, System.Drawing.Imaging.ImageFormat.Png);
             }

@@ -24,6 +24,18 @@ namespace TaskbarSystemMonitor
             return new Rectangle((int)Math.Round(from.X + (to.X - from.X) * t), (int)Math.Round(from.Y + (to.Y - from.Y) * t),
                 (int)Math.Round(from.Width + (to.Width - from.Width) * t), (int)Math.Round(from.Height + (to.Height - from.Height) * t));
         }
+        // Keep a small gutter around the triggering edge. When opened from a
+        // control near the top of a screen, place the panel below it instead.
+        internal static Rectangle NearClick(Point click, Size size, Rectangle area, int dpi)
+        {
+            int gap = BarRenderer.Scale(6, dpi);
+            int inset = Math.Min(gap, Math.Max(0, (area.Width - size.Width) / 2));
+            area.Inflate(-inset, 0);
+            int bottom = Math.Min(click.Y, area.Bottom) - gap;
+            if (bottom - size.Height < area.Top && click.Y + gap + size.Height <= area.Bottom)
+                bottom = Math.Max(area.Top, click.Y) + gap + size.Height;
+            return Place(new Point(click.X, bottom), size, area);
+        }
         internal static Rectangle Place(Point anchor, Size size, Rectangle area)
         {
             size = new Size(Math.Min(size.Width, area.Width), Math.Min(size.Height, area.Height));

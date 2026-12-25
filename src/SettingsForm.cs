@@ -28,7 +28,7 @@ namespace TaskbarSystemMonitor
         {
             SuspendLayout(); Value = current.Copy();
             Text = "设置 · 信息工作台"; ClientSize = new Size(980, 720); FormBorderStyle = FormBorderStyle.FixedDialog;
-            StartPosition = FormStartPosition.CenterScreen; MaximizeBox = false; MinimizeBox = false;
+            MaximizeBox = false; MinimizeBox = false;
             Font = new Font("Segoe UI", 9.5f);
             var sidebar = new Panel { Dock = DockStyle.Left, Width = 186, Tag = "sidebar" }; Controls.Add(sidebar);
             SettingsUi.Label(sidebar,"信息工作台",20,28,152,30,14);
@@ -98,14 +98,14 @@ namespace TaskbarSystemMonitor
         }
         private void BuildAppearance(Panel page)
         {
-            var colors=Card(page,"主题与色调","设置窗口采用中性色；信息栏轻量呼应任务栏强调色。",0,322);
+            var colors=Card(page,"主题与色调","配色同时应用于信息栏、监控面板和工作笔记。",0,322);
             theme=SelectRow(colors,"明暗主题","与 Windows 系统保持一致。",new[] { "跟随系统","浅色","深色" },Value.Theme=="Light"?1:Value.Theme=="Dark"?2:0,80);
             accent=SelectRow(colors,"信息栏色调","保留低饱和配色，让文字更易读。",new[] { "系统强调色","雾蓝","淡紫","青玉" },Array.IndexOf(new[] { "System","Ocean","Plum","Jade" },Value.Accent),140);
             tint=Toggle(colors,"使用任务栏色调","关闭后使用中性底色。",Value.TintTaskbar,200);
-            soft=Toggle(colors,"柔和渐变背景","完整重绘背景，避免透明叠加导致重影。",Value.SoftBackground,260);
+            soft=Toggle(colors,"柔和渐变背景","关闭后使用纯色背景。",Value.SoftBackground,260);
             var density=Card(page,"尺寸与排版","字号与栏高独立调整，底部预览即时响应。",338,272);
             height=SelectRow(density,"栏高","逻辑像素，随系统 DPI 缩放。",new[] { "24","28","32" },Value.Height==28?1:Value.Height==32?2:0,80);
-            font=SelectRow(density,"字号","使用常规字重，与系统界面协调。",new[] { "8","9","10","11" },Value.FontSize-8,140);
+            font=SelectRow(density,"字号","标签与数值分层显示，跟随屏幕缩放。",new[] { "8","9","10","11" },Value.FontSize-8,140);
             align=SelectRow(density,"内容对齐","关闭整行填充时最明显。",new[] { "左侧","居中","右侧" },Value.Alignment=="Left"?0:Value.Alignment=="Center"?1:2,200);
             page.AutoScrollMinSize=new Size(0,630);
         }
@@ -146,7 +146,7 @@ namespace TaskbarSystemMonitor
         {
             string[] ids={ "General","Appearance","Connections","Tracks" };
             string[] titles={ "常规与显示","外观","数据连接","工作追踪" };
-            string[] descriptions={ "选择常驻信息，以及横条如何与桌面共处。","舒适的密度、克制的颜色，专注信息本身。","连接状态要可见，错误原因要可理解。","输入关键词按 Enter 新建；此页随底部设置一起保存。" };
+            string[] descriptions={ "选择要显示的信息，调整模块顺序和窗口行为。","调整主题、字号和栏高，在下方预览效果。","检查 Codex 额度、网卡、出口城市和鼠标电量。","输入关键词按 Enter 新建；此页随底部设置一起保存。" };
             int index=Array.IndexOf(ids,id); if(index<0) index=0;
             title.Text=titles[index]; subtitle.Text=descriptions[index];
             foreach(var item in pages) item.Value.Visible=item.Key==ids[index];

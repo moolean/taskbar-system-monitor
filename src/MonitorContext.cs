@@ -49,11 +49,10 @@ namespace TaskbarSystemMonitor
                 details.Apply(settings);
                 tray = new NotifyIcon { Text = "系统监控", Icon = TrayIcon(null, null) };
                 tray.ContextMenuStrip = BuildMenu();
-                tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ShowDetails(); };
-                dock.DetailsRequested += delegate { ShowDetails(); };
-                dock.SettingsRequested += delegate { ShowSettings(); };
+                tray.MouseClick += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) ShowDetails(Cursor.Position); };
+                dock.DetailsRequested += ShowDetails;
+                dock.SettingsRequested += point => ShowSettings(null, point);
                 details.SettingsRequested += delegate { ShowSettings(); };
-                dock.ModuleRequested += ShowModule;
                 dock.WorkRequested += ShowWork;
                 dock.WorkReorderRequested += ReorderWork;
                 popup.ConfigureRequested += delegate(string page) { ShowSettings(page); };
@@ -62,10 +61,10 @@ namespace TaskbarSystemMonitor
                 // the bar has never been shown (and therefore has no window handle).
                 exitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ExitEvent);
                 showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowEvent);
-                foreach (string action in Program.Actions) actions[action] = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ActionEvent + action);
+                foreach (string action in Program.Actions.Concat(new[] { "Restore" })) actions[action] = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ActionEvent + action);
                 tray.Visible = true;
                 if (cleanupError != null) ReportError("旧版配置升级未完成，请检查配置文件的写入权限。已移除的功能不会恢复。", cleanupError);
-                if (settings.Dock) dock.Show();
+                if (settings.Dock || Program.RestoreRequested(args)) dock.Show();
                 timer = new System.Windows.Forms.Timer { Interval = 250 };
                 timer.Tick += delegate { Tick(); };
                 timer.Start();
@@ -85,8 +84,9 @@ namespace TaskbarSystemMonitor
         private ContextMenuStrip BuildMenu()
         {
             var menu = new ContextMenuStrip();
-            var open = new ToolStripMenuItem("打开监控面板"); open.Click += delegate { ShowDetails(); }; menu.Items.Add(open);
-            var settingsItem = new ToolStripMenuItem("设置…"); settingsItem.Click += delegate { ShowSettings(); }; menu.Items.Add(settingsItem);
+            Point menuAnchor = Point.Empty;
+            var open = new ToolStripMenuItem("打开监控面板"); open.Click += delegate { ShowDetails(menuAnchor); }; menu.Items.Add(open);
+            var settingsItem = new ToolStripMenuItem("设置…"); settingsItem.Click += delegate { ShowSettings(null, menuAnchor); }; menu.Items.Add(settingsItem);
             menu.Items.Add(new ToolStripSeparator());
             var cpu = new ToolStripMenuItem("CPU：—") { Enabled = false };
             var memory = new ToolStripMenuItem("内存：—") { Enabled = false };
@@ -113,16 +113,18 @@ namespace TaskbarSystemMonitor
             var exit = new ToolStripMenuItem("退出"); exit.Click += delegate { BeginExit(); }; menu.Items.Add(exit);
             menu.Opening += delegate
             {
+                menuAnchor = Cursor.Position;
                 cpu.Text = "CPU：" + (last == null ? "—" : last.CpuText);
                 memory.Text = "内存：" + (last == null ? "—" : last.MemoryDetail);
-                dockItem.Checked = settings.Dock; startup.Checked = Startup.Enabled;
+                dockItem.Checked = dock.Visible; startup.Checked = Startup.Enabled;
             };
             return menu;
         }
 
-        private void ShowSettings(string page = null)
+        private void ShowSettings(string page = null, Point? anchor = null)
         {
             if (stopping || settingsOpen) return;
+            Point click = anchor ?? Cursor.Position;
             if (workForm != null && !workForm.IsDisposed)
             {
                 workForm.Close();
@@ -134,6 +136,7 @@ namespace TaskbarSystemMonitor
                 using (var form = new SettingsForm(settings, page))
                 {
                     activeSettings = form;
+                    form.PositionAt(click);
                     if (form.ShowDialog() == DialogResult.OK && !stopping && SaveSettings(form.Value)) { settings = form.Value; ApplySettings(); }
                 }
             }
@@ -161,11 +164,17 @@ namespace TaskbarSystemMonitor
         {
             if (stopping) return;
             if (exitSignal.WaitOne(0)) { BeginExit(); return; }
-            if (showSignal.WaitOne(0)) ShowDetails();
+            if (showSignal.WaitOne(0)) ShowDetails(Cursor.Position);
             foreach (var action in actions)
             {
                 if (stopping) return;
-                if (action.Value.WaitOne(0)) { if (action.Key == "Settings") ShowSettings(); else ShowModule(action.Key); }
+                if (!action.Value.WaitOne(0)) continue;
+                switch (action.Key)
+                {
+                    case "Settings": ShowSettings(); break;
+                    case "Restore": dock.RestoreBar(); break;
+                    default: ShowModule(action.Key); break;
+                }
             }
             if (stopping) return;
             info.Pulse(settings);
@@ -187,23 +196,25 @@ namespace TaskbarSystemMonitor
             catch (Exception error) { Log.Error(error); dock.UpdateSnapshot(null); }
         }
 
-        private void ShowDetails()
+        private void ShowDetails(Point click)
         {
-            if (stopping) return;
-            if (details.WindowState == FormWindowState.Minimized) details.WindowState = FormWindowState.Normal;
-            if (!details.Visible) details.Show();
-            details.Activate();
+            ShowDetails(ResourceView.Overview, click);
+        }
+
+        private void ShowDetails(ResourceView view, Point click)
+        {
+            if (!stopping) details.Open(view, click);
         }
         private void ShowModule(string id)
         {
             if (id == "Tracks")
             {
-                ShowWork(-2);
+                ShowWork(-2, Cursor.Position);
             }
             else if (id == "Codex" || id == "Ip") popup.OpenModule(id, settings, last);
-            else ShowDetails();
+            else ShowDetails(ResourcePanel.ViewFor(id), Cursor.Position);
         }
-        private void ShowWork(int index)
+        private void ShowWork(int index, Point click)
         {
             if (stopping) return;
             if (settingsOpen) { if (activeSettings != null) activeSettings.Activate(); return; }
@@ -218,10 +229,10 @@ namespace TaskbarSystemMonitor
                     if (last != null) { last.Briefing = info.Snapshot(settings); dock.UpdateSnapshot(last); }
                     return true;
                 }, workUndo);
-                workForm.FormClosed += delegate { workForm = null; };
-                workForm.Show();
+                workForm.NoteChanged += dock.HighlightNote;
+                workForm.FormClosed += delegate { dock.HighlightNote(-1); workForm = null; };
             }
-            workForm.OpenItem(index);
+            workForm.OpenAt(index, click);
         }
         private void ReorderWork(int source, int target)
         {

@@ -164,11 +164,11 @@ namespace TaskbarSystemMonitor
             bool colorOnTaskbar = false;
             if (settings.Theme == "Auto" && settings.TintTaskbar)
                 try { using (var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")) colorOnTaskbar = key != null && Convert.ToInt32(key.GetValue("ColorPrevalence", 0)) != 0; } catch { }
-            double strength = settings.TintTaskbar ? (colorOnTaskbar ? 0.18 : 0.055) : 0;
-            p.Background = Blend(light ? Color.FromArgb(243, 245, 248) : Color.FromArgb(28, 31, 37), accent, strength);
+            double strength = settings.TintTaskbar ? (colorOnTaskbar ? 0.115 : 0.034) : 0;
+            p.Background = Blend(light ? Color.FromArgb(246, 248, 251) : Color.FromArgb(24, 28, 36), accent, strength);
             p.Surface = Blend(p.Background, light ? Color.White : Color.FromArgb(45, 48, 54), 0.22);
             p.Border = Blend(p.Background, p.Muted, light ? 0.22 : 0.24);
-            p.Cpu = Blend(p.Text, accent, light ? 0.40 : 0.33);
+            p.Cpu = Blend(p.Cpu, accent, 0.24);
             return p;
         }
         internal static Color Blend(Color a, Color b, double amount) { return Color.FromArgb((int)(a.R * (1 - amount) + b.R * amount), (int)(a.G * (1 - amount) + b.G * amount), (int)(a.B * (1 - amount) + b.B * amount)); }
@@ -187,7 +187,7 @@ namespace TaskbarSystemMonitor
         }
         internal static Palette Create(bool light)
         {
-            return light ? new Palette { Background = Color.FromArgb(237,240,244), Surface = Color.FromArgb(249,250,252), Text = Color.FromArgb(31,39,49), Muted = Color.FromArgb(91,103,118), Border = Color.FromArgb(213,220,229), Cpu = Color.FromArgb(0,130,173), Memory = Color.FromArgb(129,86,194) }
+            return light ? new Palette { Background = Color.FromArgb(237,240,244), Surface = Color.FromArgb(249,250,252), Text = Color.FromArgb(31,39,49), Muted = Color.FromArgb(79,95,115), Border = Color.FromArgb(213,220,229), Cpu = Color.FromArgb(0,128,157), Memory = Color.FromArgb(106,89,202) }
                 : new Palette { Background = Color.FromArgb(26,29,35), Surface = Color.FromArgb(34,39,47), Text = Color.FromArgb(234,239,246), Muted = Color.FromArgb(156,169,188), Border = Color.FromArgb(53,62,76), Cpu = Color.FromArgb(79,194,227), Memory = Color.FromArgb(187,150,239) };
         }
     }

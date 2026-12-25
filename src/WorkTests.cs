@@ -18,6 +18,57 @@ namespace TaskbarSystemMonitor
             settings.WorkItems.Add(new WorkItem { Keyword = "阅读清单" });
             return settings;
         }
+        // Opt-in visual check: use the real forms, never the user's notes.
+        internal static void Preview(string path)
+        {
+            var area = Screen.PrimaryScreen.WorkingArea;
+            var click = new Point(area.Left + area.Width / 2, area.Bottom);
+            var settings = Demo(); settings.Theme = "Light";
+            using (var editor = new WorkForm(settings, delegate { return true; }) { KeepOpen = true })
+            {
+                editor.OpenAt(0, click);
+                using (var note = RenderPanel(editor))
+                {
+                    Find<UiButton>(editor, "展开或收起链接").PerformClick();
+                    using (var link = RenderPanel(editor)) link.Save(Path.ChangeExtension(path, "link.png"), System.Drawing.Imaging.ImageFormat.Png);
+                    Find<UiButton>(editor, "快速新建关键词").PerformClick();
+                    using (var create = RenderPanel(editor)) create.Save(Path.ChangeExtension(path, "new.png"), System.Drawing.Imaging.ImageFormat.Png);
+                    editor.Hide();
+                    settings.Theme = "Dark";
+                    using (var browser = new WorkForm(settings, delegate { return true; }) { KeepOpen = true })
+                    {
+                        browser.OpenAt(-2, click);
+                        using (var list = RenderPanel(browser))
+                        using (var result = new Bitmap(note.Width + list.Width + 60, Math.Max(note.Height, list.Height) + 40))
+                        using (var g = Graphics.FromImage(result))
+                        {
+                            g.Clear(Color.FromArgb(201, 209, 224));
+                            g.DrawImageUnscaled(note, 20, 20);
+                            g.DrawImageUnscaled(list, 40 + note.Width, 20);
+                            result.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                        Find<TextBox>(browser, "搜索或新建关键词").Text = "无匹配项";
+                        using (var empty = RenderPanel(browser)) empty.Save(Path.ChangeExtension(path, "empty.png"), System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                }
+            }
+        }
+
+        private static Bitmap RenderPanel(WorkForm form)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            do { Application.DoEvents(); System.Threading.Thread.Sleep(10); } while (form.Animating && clock.ElapsedMilliseconds < 1500);
+            Require(!form.Animating && form.Region != null && !form.Region.IsVisible(0, 0), "Notebook did not settle or has square corners");
+            var result = new Bitmap(form.Width, form.Height);
+            using (var capture = new Bitmap(form.Width, form.Height))
+            using (var g = Graphics.FromImage(result))
+            {
+                form.DrawToBitmap(capture, form.ClientRectangle);
+                g.SetClip(form.Region, System.Drawing.Drawing2D.CombineMode.Replace);
+                g.DrawImageUnscaled(capture, 0, 0);
+            }
+            return result;
+        }
         internal static int BarSample(string report, bool dark)
         {
             var settings = Demo(); settings.Theme = dark ? "Dark" : "Light";
@@ -107,6 +158,7 @@ namespace TaskbarSystemMonitor
             TestBarTargets();
             TestCompactLayout();
             TestCompactPanel();
+            TestNotebookNavigation();
             TestDirectDelete();
             TestReorder();
             TestWorkColors();
@@ -227,6 +279,38 @@ namespace TaskbarSystemMonitor
             }
             Require(settings.WorkItems.Count == 3, "Delete tests never mutate caller configuration");
         }
+        private static void TestNotebookNavigation()
+        {
+            using (var workspace = new WorkWorkspace())
+            {
+                workspace.LoadItems(Demo().WorkItems);
+                workspace.EnableCompact();
+                workspace.SelectItem(1);
+                workspace.FocusQuickEntry();
+                var query = Find<TextBox>(workspace, "搜索或新建关键词");
+                query.Text = "阅读";
+                Require(workspace.SelectedIndex == 2, "Search filters the keyword list");
+                workspace.BackToNote();
+                Require(!workspace.ListVisible && workspace.SelectedIndex == 1, "Back after filtering must restore the original note");
+                workspace.ShowEntry(true);
+                Require(workspace.Creating && query.TextLength == 0, "New starts with an empty entry");
+                query.Text = "发布计划";
+                Require(workspace.CommitQuickEntry() && workspace.Count == 3 && workspace.SelectedIndex == 0, "New opens an exact match without duplicating it");
+                workspace.ToggleCompactLink();
+                workspace.ShowEntry(true);
+                query.Text = "整理材料";
+                Require(workspace.CommitQuickEntry() && workspace.Count == 4 && !workspace.LinkVisible && !workspace.ListVisible, "New note opens directly with link editor collapsed");
+            }
+            using (var form = new WorkForm(Demo(), delegate { return true; }))
+            {
+                int active = -1;
+                form.NoteChanged += index => active = index;
+                form.OpenItem(1);
+                Require(active == 1, "Notebook highlights the selected bar item");
+                form.OpenItem(-2);
+                Require(active == -1 && form.Browsing, "List clears the bar highlight");
+            }
+        }
         private static void TestCompactPanel()
         {
             using (var workspace = new WorkWorkspace())
@@ -247,7 +331,17 @@ namespace TaskbarSystemMonitor
             foreach (var area in new[] { new Rectangle(0, 0, 1920, 1040), new Rectangle(-1280, 0, 1280, 980), new Rectangle(0, 0, 360, 520) })
             foreach (var point in new[] { area.Location, new Point(area.Right, area.Bottom), new Point(area.Left + area.Width / 2, area.Bottom - 8) })
             foreach (int dpi in new[] { 96, 120, 144, 192 })
-                Require(area.Contains(PanelMotion.Place(point, new Size(BarRenderer.Scale(420, dpi), BarRenderer.Scale(354, dpi)), area)), "Popup stays within small and negative-coordinate work areas");
+            {
+                var size = new Size(BarRenderer.Scale(420, dpi), BarRenderer.Scale(354, dpi));
+                Require(area.Contains(PanelMotion.Place(point, size, area)), "Popup stays within small and negative-coordinate work areas");
+                var result = PanelMotion.NearClick(point, size, area, dpi);
+                int gap = BarRenderer.Scale(6, dpi);
+                Require(area.Contains(result), "Anchored panels stay on the clicked monitor");
+                if (point == area.Location && size.Height + gap <= area.Height)
+                    Require(result.Top == area.Top + gap, "A top-edge click opens below the pointer");
+                if (point.Y == area.Bottom && size.Height + gap <= area.Height)
+                    Require(result.Bottom == area.Bottom - gap, "A bottom-edge click opens above the bar");
+            }
             var from = new Rectangle(20, 200, 420, 240); var to = new Rectangle(20, 140, 420, 300);
             Require(PanelMotion.Blend(from, to, 0) == from && PanelMotion.Blend(from, to, 1) == to, "Motion lands exactly at both endpoints");
             double previous = 0;

@@ -8,6 +8,8 @@ namespace TaskbarSystemMonitor
     {
         internal static void Run()
         {
+            Require(Program.RestoreRequested(new string[0]) && Program.RestoreRequested(new[] { "--restore" }), "Direct EXE and shortcut restore the bar");
+            Require(!Program.RestoreRequested(new[] { "--startup" }) && !Program.RestoreRequested(new[] { "--module=Tracks" }), "Logon and module requests preserve tray-only mode");
             const string sid = "S-1-5-21-101-202-303-1001";
             const string path = @"C:\Program Files\A & B\TaskbarSystemMonitor.exe";
             XNamespace ns = Startup.Schema;

@@ -20,9 +20,17 @@ namespace TaskbarSystemMonitor
         private bool fullscreen;
         private Settings settings;
         private Snapshot snapshot;
+        private BarLayout layout;
         private Palette palette;
         private string hovered;
         private int hoveredWork = int.MinValue;
+        private int openNote = -1;
+        internal void HighlightNote(int index)
+        {
+            if (index == openNote) return;
+            openNote = index;
+            Invalidate();
+        }
         private int dragIndex = -1, dropSlot = -1;
         private Point dragStart;
         private bool draggingWork, suppressWorkClick, hasPendingSnapshot;
@@ -33,9 +41,11 @@ namespace TaskbarSystemMonitor
         private readonly ToolTip tooltip = new ToolTip();
         private readonly ContextMenuStrip barMenu = new ContextMenuStrip { ShowImageMargin = false, ShowCheckMargin = false };
         internal ContextMenuStrip BarMenu { get { return barMenu; } }
-        internal event EventHandler DetailsRequested, SettingsRequested, ExplorerRestarted;
-        internal event Action<string> ModuleRequested;
-        internal event Action<int> WorkRequested;
+        private Point menuAnchor;
+        internal event EventHandler ExplorerRestarted;
+        internal event Action<ResourceView, Point> DetailsRequested;
+        internal event Action<Point> SettingsRequested;
+        internal event Action<int, Point> WorkRequested;
         internal event Action<int, int> WorkReorderRequested;
         internal bool Registered { get { return registered; } }
         internal bool WaitingForShell { get { return shellRetry.Enabled && !registered; } }
@@ -60,10 +70,10 @@ namespace TaskbarSystemMonitor
             DoubleBuffered = true;
             MinimumSize = Size.Empty;
             Size = new Size(1, 1);
-            barMenu.Items.Add("Work notes", null, delegate { if (WorkRequested != null) WorkRequested(-2); }).Name = "work";
-            barMenu.Items.Add("Resource details", null, delegate { if (DetailsRequested != null) DetailsRequested(this, EventArgs.Empty); }).Name = "details";
+            barMenu.Items.Add("Work notes", null, delegate { if (WorkRequested != null) WorkRequested(-2, menuAnchor); }).Name = "work";
+            barMenu.Items.Add("Resource details", null, delegate { if (DetailsRequested != null) DetailsRequested(ResourceView.Overview, menuAnchor); }).Name = "details";
             barMenu.Items.Add(new ToolStripSeparator());
-            barMenu.Items.Add("Settings…", null, delegate { if (SettingsRequested != null) SettingsRequested(this, EventArgs.Empty); }).Name = "settings";
+            barMenu.Items.Add("Settings…", null, delegate { if (SettingsRequested != null) SettingsRequested(menuAnchor); }).Name = "settings";
             barMenu.Opening += delegate
             {
                 var c = SettingsColors.From(settings);
@@ -84,6 +94,7 @@ namespace TaskbarSystemMonitor
         internal void Apply(Settings value)
         {
             CancelWorkDrag();
+            layout = null;
             settings = value; palette = Palette.Current(settings);
             ApplyZOrder(false);
             if (Visible) PositionBar();
@@ -95,6 +106,7 @@ namespace TaskbarSystemMonitor
             // are applied after release; changed keyword lists cancel the drop.
             if (dragIndex >= 0) { pendingSnapshot = value; hasPendingSnapshot = true; return; }
             snapshot = value;
+            layout = null;
             string text = value == null ? "Sampling unavailable. Retrying…" : "CPU " + value.CpuText + "  RAM " + value.MemoryText + "\n" + value.MemoryDetail + "\n" + value.NetworkName + "  ↓" + Snapshot.Speed(value.RxKbps) + " ↑" + Snapshot.Speed(value.TxKbps);
             tooltip.SetToolTip(this, hovered == "City" && value != null ? value.Briefing.Location.FullDetails :
                 text + "\nRight-click for menu · Click ··· for settings");
@@ -132,6 +144,20 @@ namespace TaskbarSystemMonitor
             Bounds = new Rectangle(-32000, -32000, 1, 1);
             if (!shellWaiting) Log.Info("AppBar waiting for Explorer; retrying every 2 seconds.");
             shellWaiting = true;
+        }
+
+        // A manual launch can repair an existing window without replacing
+        // the instance that owns the notes editor or forcing it topmost.
+        internal void RestoreBar()
+        {
+            if (disposing || IsDisposed) return;
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            if (!Visible) Show();
+            else PositionBar();
+            if (!registered || fullscreen) return;
+            Native.SetWindowPos(Handle, TopMost ? Native.Topmost : IntPtr.Zero, 0, 0, 0, 0,
+                Native.NoActivate | Native.NoMove | Native.NoSize);
+            Invalidate();
         }
 
         internal void PositionBar()
@@ -199,7 +225,8 @@ namespace TaskbarSystemMonitor
         private void ThemeChanged(object sender, UserPreferenceChangedEventArgs e)
         {
             if (!IsHandleCreated || disposing) return;
-            BeginInvoke(new MethodInvoker(delegate { if (!disposing) { palette = Palette.Current(settings); Invalidate(); } }));
+            try { BeginInvoke(new MethodInvoker(delegate { if (!disposing) { palette = Palette.Current(settings); Invalidate(); } })); }
+            catch (InvalidOperationException) { /* Window closed during theme change. */ }
         }
         protected override void WndProc(ref Message m)
         {
@@ -234,19 +261,23 @@ namespace TaskbarSystemMonitor
         {
             base.OnMouseClick(e);
             if (e.Button == MouseButtons.Left && (draggingWork || suppressWorkClick)) return;
-            if (e.Button == MouseButtons.Right) { barMenu.Show(this, e.Location); return; }
-            if (e.Button == MouseButtons.Left && BarRenderer.MenuBounds(ClientRectangle, settings, Native.Dpi(Handle)).Contains(e.Location))
-            { if (SettingsRequested != null) SettingsRequested(this, EventArgs.Empty); }
-            else if (e.Button == MouseButtons.Left)
+            // Use the click's X coordinate, not the pointer's later position
+            // during dialog creation or after navigating a context menu.
+            var anchor = PointToScreen(new Point(e.X, 0));
+            if (e.Button == MouseButtons.Right) { menuAnchor = anchor; barMenu.Show(this, e.Location); return; }
+            if (e.Button != MouseButtons.Left) return;
+            string id = Hit(e.Location);
+            if (BarRenderer.IsReadOnly(id)) return;
+            if (id == "Menu")
             {
-                string id = Hit(e.Location);
-                // Read-only text must not fall through to the resource panel.
-                if (BarRenderer.IsReadOnly(id)) return;
-                var work = id == "Tracks" ? HitWork(e.Location) : null;
-                if (work != null && WorkRequested != null) WorkRequested(work.Index);
-                else if (id != null && ModuleRequested != null) ModuleRequested(id);
-                else if (DetailsRequested != null) DetailsRequested(this, EventArgs.Empty);
+                if (SettingsRequested != null) SettingsRequested(anchor);
             }
+            else if (id == "Tracks")
+            {
+                var work = HitWork(e.Location);
+                if (WorkRequested != null) WorkRequested(work == null ? -2 : work.Index, anchor);
+            }
+            else if (DetailsRequested != null) DetailsRequested(ResourcePanel.ViewFor(id), anchor);
         }
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -285,32 +316,22 @@ namespace TaskbarSystemMonitor
             if (hasPendingSnapshot) { var latest = pendingSnapshot; pendingSnapshot = null; hasPendingSnapshot = false; UpdateSnapshot(latest); }
             Invalidate();
         }
-        private int DropPosition(Point point)
+        private BarLayout CurrentLayout
         {
-            using (var graphics = CreateGraphics())
+            get
             {
-                int hidden, dpi = Native.Dpi(Handle);
-                foreach (var cell in BarRenderer.Layout(graphics, ClientRectangle, settings, snapshot, dpi, out hidden))
-                    if (cell.Id == "Tracks") return BarRenderer.WorkDropSlot(BarRenderer.WorkTargets(graphics, cell, snapshot, settings, dpi), cell.Bounds, point, dpi);
+                int dpi = Native.Dpi(Handle);
+                if (layout == null || layout.Bounds != ClientRectangle || layout.Dpi != dpi)
+                {
+                    using (var g = CreateGraphics())
+                        layout = new BarLayout(g, ClientRectangle, settings, snapshot, dpi);
+                }
+                return layout;
             }
-            return -1;
         }
-        private string Hit(Point point)
-        {
-            using (var graphics = CreateGraphics())
-            { int hidden; foreach (var cell in BarRenderer.Layout(graphics, ClientRectangle, settings, snapshot, Native.Dpi(Handle), out hidden)) if (cell.Bounds.Contains(point)) return cell.Id; }
-            return null;
-        }
-        private WorkTarget HitWork(Point point)
-        {
-            using (var graphics = CreateGraphics())
-            {
-                int hidden;
-                foreach (var cell in BarRenderer.Layout(graphics, ClientRectangle, settings, snapshot, Native.Dpi(Handle), out hidden))
-                    if (cell.Id == "Tracks") foreach (var target in BarRenderer.WorkTargets(graphics, cell, snapshot, settings, Native.Dpi(Handle))) if (target.Bounds.Contains(point)) return target;
-            }
-            return null;
-        }
+        private int DropPosition(Point point) { return CurrentLayout.DropPosition(point); }
+        private string Hit(Point point) { return CurrentLayout.Hit(point); }
+        private WorkTarget HitWork(Point point) { return CurrentLayout.HitWork(point); }
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
@@ -329,7 +350,7 @@ namespace TaskbarSystemMonitor
             if (hovered == id && hoveredWork == workIndex) return;
             hoveredWork = workIndex;
             hovered = id; Cursor = id == null || BarRenderer.IsReadOnly(id) ? Cursors.Default : Cursors.Hand;
-            tooltip.SetToolTip(this, id == null ? "Right-click for menu" : BarRenderer.Label(id) + " " + (snapshot == null ? "—" : snapshot.Value(id)) + (BarRenderer.IsReadOnly(id) ? "\nRight-click for menu" : "\nClick for details · Right-click for menu"));
+            tooltip.SetToolTip(this, id == "Menu" ? "Settings" : id == null ? "Right-click for menu" : BarRenderer.Label(id) + " " + (snapshot == null ? "—" : snapshot.Value(id)) + (BarRenderer.IsReadOnly(id) ? "\nRight-click for menu" : "\nClick for details · Right-click for menu"));
             if (id == "Tracks")
             {
                 tooltip.SetToolTip(this, work == null || work.Index == -2 ? "Browse all keywords · Drag to reorder in the list" : work.Index == -1 ? "Type a keyword, Enter to create" : work.Text + "\nClick to write · Drag to reorder");
@@ -338,8 +359,15 @@ namespace TaskbarSystemMonitor
             if (id == "City" && snapshot != null) tooltip.SetToolTip(this, snapshot.Briefing.Location.FullDetails);
             Invalidate();
         }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hovered = null; Invalidate(); }
-        protected override void OnPaint(PaintEventArgs e) { BarRenderer.Draw(e.Graphics, ClientRectangle, settings, snapshot, palette, Native.Dpi(Handle), hovered, hoveredWork, draggingWork ? dragIndex : -1, dropSlot); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hovered = null; hoveredWork = int.MinValue; Invalidate(); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            int dpi = Native.Dpi(Handle);
+            if (layout == null || layout.Bounds != ClientRectangle || layout.Dpi != dpi)
+                layout = new BarLayout(e.Graphics, ClientRectangle, settings, snapshot, dpi);
+            BarRenderer.Draw(e.Graphics, ClientRectangle, settings, snapshot, palette, dpi,
+                hovered, hoveredWork, draggingWork ? dragIndex : -1, dropSlot, layout, openNote);
+        }
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);

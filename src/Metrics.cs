@@ -12,7 +12,7 @@ namespace TaskbarSystemMonitor
         internal double Memory;
         internal ulong UsedBytes, TotalBytes;
         internal double? RxKbps, TxKbps;
-        internal string Battery = "—", NetworkName = "Offline";
+        internal string Battery = "—", NetworkName = "Offline", NetworkId;
         internal DateTime Time = DateTime.Now;
         internal string LocalIp = "—";
         internal BriefingData Briefing = new BriefingData();
@@ -25,6 +25,17 @@ namespace TaskbarSystemMonitor
         internal string CpuText { get { return Cpu.HasValue ? Cpu.Value.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%" : "—"; } }
         internal string MemoryText { get { return Memory.ToString("0", System.Globalization.CultureInfo.InvariantCulture) + "%"; } }
         internal string MemoryDetail { get { return string.Format(CultureInfo.InvariantCulture, "{0:0.0} / {1:0.0} GiB", UsedBytes / 1073741824.0, TotalBytes / 1073741824.0); } }
+        internal double? ReadingFor(ResourceView view)
+        {
+            switch (view)
+            {
+                case ResourceView.Cpu: return Cpu;
+                case ResourceView.Memory: return TotalBytes == 0 ? null : (double?)Memory;
+                case ResourceView.Download: return RxKbps;
+                case ResourceView.Upload: return TxKbps;
+                default: return null;
+            }
+        }
         internal string Value(string id)
         {
             switch (id)
@@ -96,12 +107,39 @@ namespace TaskbarSystemMonitor
     }
     internal sealed class History
     {
+        internal const int Capacity = 120;
         internal readonly List<double?> Cpu = new List<double?>(), Memory = new List<double?>();
+        internal readonly List<double?> Download = new List<double?>(), Upload = new List<double?>();
+        private string network;
+        internal List<double?> Series(ResourceView view)
+        {
+            switch (view)
+            {
+                case ResourceView.Cpu: return Cpu;
+                case ResourceView.Memory: return Memory;
+                case ResourceView.Download: return Download;
+                case ResourceView.Upload: return Upload;
+                default: return null;
+            }
+        }
         internal void Add(Snapshot snapshot)
         {
-            Cpu.Add(snapshot == null ? null : snapshot.Cpu);
-            Memory.Add(snapshot == null ? null : (double?)snapshot.Memory);
-            if (Cpu.Count > 120) { Cpu.RemoveAt(0); Memory.RemoveAt(0); }
+            Append(Cpu, snapshot == null ? null : snapshot.Cpu);
+            Append(Memory, snapshot == null ? null : (double?)snapshot.Memory);
+            // Never attribute the previous adapter's peaks to the new one.
+            if (snapshot != null && network != (snapshot.NetworkId ?? snapshot.NetworkName))
+            {
+                network = snapshot.NetworkId ?? snapshot.NetworkName;
+                Download.Clear();
+                Upload.Clear();
+            }
+            Append(Download, snapshot == null ? null : snapshot.RxKbps);
+            Append(Upload, snapshot == null ? null : snapshot.TxKbps);
+        }
+        private static void Append(List<double?> series, double? value)
+        {
+            if (series.Count == Capacity) series.RemoveAt(0);
+            series.Add(value);
         }
     }
 }
